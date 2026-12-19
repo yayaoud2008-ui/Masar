@@ -1,0 +1,206 @@
+// Masar (مسار) — Production PostgreSQL Schema (Prisma ORM)
+// Used when deploying Masar to a hosted PostgreSQL database.
+// See README.md for migration and seeding commands.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AdminRole {
+  SUPER_ADMIN
+  ADMIN
+  EDITOR
+}
+
+enum DropStatus {
+  AVAILABLE
+  LIMITED
+  SOLD_OUT
+  COMING_SOON
+}
+
+enum DropPattern {
+  DUNES
+  SNOWFLAKES
+  LEAVES
+  WAVES
+  PEAKS
+  NONE
+}
+
+enum SizeCode {
+  S
+  M
+  L
+  XL
+}
+
+enum OrderStatus {
+  NEW
+  CONFIRMED
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+model AdminUser {
+  id                  String      @id @default(cuid())
+  email               String      @unique
+  name                String
+  passwordHash        String      // Argon2id / scrypt hashed password
+  role                AdminRole   @default(ADMIN)
+  totpEnabled         Boolean     @default(false)
+  totpSecretEncrypted String?
+  failedLoginAttempts Int         @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+  sessions            Session[]
+  auditLogs           AuditLog[]
+}
+
+model Session {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  csrfToken String
+  userId    String
+  user      AdminUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model StoryChapter {
+  id         String   @id @default(cuid())
+  slug       String   @unique
+  orderIndex Int
+  chapterNum String
+  title      String
+  subtitle   String
+  body       String
+  mediaUrl   String
+  mediaType  String   @default("image") // "image" | "video"
+  posterUrl  String?
+  location   String?
+  updatedAt  DateTime @updatedAt
+  createdAt  DateTime @default(now())
+}
+
+model Drop {
+  id             String      @id @default(cuid())
+  slug           String      @unique
+  name           String
+  fullTitle      String      // Always rendered in calligraphy, e.g. "مسار الصحراء"
+  tagline        String
+  story          String
+  coverUrl       String
+  coverType      String      @default("image")
+  posterUrl      String?
+  status         DropStatus  @default(AVAILABLE)
+  launchDate     DateTime?
+  primaryColor   String      // Validated ^#[0-9a-fA-F]{6}$
+  secondaryColor String      // Validated ^#[0-9a-fA-F]{6}$
+  bgColor        String      // Validated ^#[0-9a-fA-F]{6}$
+  textColor      String      // Validated ^#[0-9a-fA-F]{6}$
+  svgPattern     DropPattern @default(NONE)
+  location       String
+  sortOrder      Int         @default(0)
+  products       Product[]
+  lookbook       String[]    @default([])
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+}
+
+model Product {
+  id            String        @id @default(cuid())
+  slug          String        @unique
+  name          String
+  category      String
+  description   String
+  fabricDetails String
+  fitNote       String
+  priceDzd      Int           // Server-authoritative integer price in DZD
+  dropId        String
+  drop          Drop          @relation(fields: [dropId], references: [id], onDelete: Cascade)
+  imageUrl      String
+  hoverImageUrl String
+  isLimited     Boolean       @default(false)
+  sortOrder     Int           @default(0)
+  stocks        ProductStock[]
+  orders        Order[]
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([dropId])
+}
+
+model ProductStock {
+  id        String   @id @default(cuid())
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  size      SizeCode
+  quantity  Int      @default(0)
+
+  @@unique([productId, size])
+}
+
+model Wilaya {
+  code           Int     @id // 1..58
+  nameAr         String
+  nameFr         String
+  shippingFeeDzd Int
+  orders         Order[]
+}
+
+model Order {
+  id             String      @id @default(cuid())
+  orderNumber    String      @unique
+  customerName   String
+  phone          String      // Validated ^(05|06|07)\d{8}$
+  wilayaCode     Int
+  wilaya         Wilaya      @relation(fields: [wilayaCode], references: [code])
+  address        String
+  productId      String
+  product        Product     @relation(fields: [productId], references: [id])
+  productName    String
+  dropName       String
+  size           SizeCode
+  quantity       Int         @default(1) // Strictly enforced server-side = 1
+  unitPriceDzd   Int         // Computed on server
+  shippingFeeDzd Int         // Computed on server
+  totalDzd       Int         // unitPriceDzd + shippingFeeDzd
+  paymentMethod  String      @default("COD")
+  status         OrderStatus @default(NEW)
+  ipHash         String?
+  notes          String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@index([phone])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model AuditLog {
+  id        String     @id @default(cuid())
+  actorId   String?
+  actor     AdminUser? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  actorName String
+  action    String
+  entity    String
+  entityId  String?
+  summary   String
+  createdAt DateTime   @default(now())
+
+  @@index([createdAt])
+}
